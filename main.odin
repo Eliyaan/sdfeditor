@@ -124,6 +124,9 @@ void main()
 	float r_sphere = 1.0;
 	float sin_factor = 1.0;
 	float s_dist = 0.0001; // sample dist
+	float max_dist = 1000.0;
+	float hit_dist = 0.001;
+	vec4 sky_color = vec4(0.0, 1.0, 1.0, 1.0); // not hit
 
 	// get vector from cam pos to world screen
 	vec3 screen_center = norm_dir * dist_pos_screen; // from cam_pos
@@ -131,20 +134,20 @@ void main()
 	vec3 ray_dir = screen_center + (pixel_pos.x * screen_size * aspect_ratio) * norm_right +  (pixel_pos.y * screen_size) * norm_up;
 	vec3 pos = ray_dir + cam_pos;
 	vec3 unit_ray_dir = normalize(ray_dir);
-	float fact;
-	for (int i = 0; i < 10; i++) {
+	float fact = 1.0;
+	for (int i = 0; i < 50 && fact < max_dist && fact >= hit_dist ; i++) {
 		fact = abs(sd_to_sphere(pos, pos_sphere, r_sphere));
 		pos += fact * unit_ray_dir;
 	}
-	float hit = abs(sd_to_sphere(pos, pos_sphere, r_sphere)) < 0.001 ? 1.0 : 0.0;
+	float hit = abs(sd_to_sphere(pos, pos_sphere, r_sphere)) < hit_dist ? 1.0 : 0.0;
 	vec3 smple = vec3(sd_to_sphere(pos, pos_sphere, r_sphere));
 	vec3 other_sample = vec3(sd_to_sphere(pos + s_dist * norm_right, pos_sphere, r_sphere), sd_to_sphere(pos + s_dist * norm_up, pos_sphere, r_sphere), sd_to_sphere(pos + s_dist * norm_dir, pos_sphere, r_sphere));
 	vec3 derivative = (smple - other_sample)/s_dist.x;
 	//FragColor = vec4((sin(length(pos)*sin_factor) + 1.0)/2.0, 1.0, 1.0, 1.0);
-	FragColor = hit * vec4(derivative, 1.0);
+	FragColor = hit * vec4(derivative, 1.0) + (1.0 - hit) * sky_color;
 }`
 
-cam_pos : mglsl.vec3 = {0.0, 0.0, 5.0}
+cam_pos : mglsl.vec3 = {0.0, 0.0, -5.0}
 cam_front : mglsl.vec3 = {0.0, 0.0, -1.0}
 cam_up : mglsl.vec3 = {0.0, 1.0, 0.0}
 
@@ -164,7 +167,7 @@ first_mouse := true
 main :: proc() {
 	glfw.Init()
 	glfw.WindowHint(glfw.CONTEXT_VERSION_MAJOR, 4)
-	glfw.WindowHint(glfw.CONTEXT_VERSION_MINOR, 2)
+	glfw.WindowHint(glfw.CONTEXT_VERSION_MINOR, 6)
 	glfw.WindowHint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
 
 	window : glfw.WindowHandle = glfw.CreateWindow(w, h, "LearnOpenGL", nil, nil)
@@ -178,7 +181,7 @@ main :: proc() {
 	glfw.SetCursorPosCallback(window, mouse_callback)	
 	glfw.SetScrollCallback(window, scroll_callback)
 
-	gl.load_up_to(4, 2, glfw.gl_set_proc_address)
+	gl.load_up_to(4, 6, glfw.gl_set_proc_address)
 
 	gl.Viewport(0, 0, w, h)
 
@@ -292,11 +295,12 @@ main :: proc() {
 		
 		aspect_ratio := f32(w)/f32(h)
 		
-		norm_rev_cam_f := mglsl.normalize(cam_front)
-		gl.Uniform3f(norm_dir_loc, norm_rev_cam_f.x, norm_rev_cam_f.y, norm_rev_cam_f.z)
+		norm_rev_cam_f := mglsl.normalize(cam_front) * -1.0
 		norm_cam_up := mglsl.normalize(cam_up)
+		norm_cam_right := mglsl.normalize(mglsl.cross(norm_rev_cam_f, cam_up))
+		//norm_cam_up = mglsl.normalize(mglsl.cross(cam_front, ))
+		gl.Uniform3f(norm_dir_loc, norm_rev_cam_f.x, norm_rev_cam_f.y, norm_rev_cam_f.z)
 		gl.Uniform3f(norm_up_loc, norm_cam_up.x, norm_cam_up.y, norm_cam_up.z)
-		norm_cam_right := mglsl.normalize(mglsl.cross(cam_front, cam_up))
 		gl.Uniform3f(norm_right_loc, norm_cam_right.x, norm_cam_right.y, norm_cam_right.z)
 		gl.Uniform1f(dist_pos_screen_loc, screen_dist)
 		gl.Uniform1f(aspect_ratio_loc, aspect_ratio)
