@@ -38,7 +38,7 @@ mouse_callback :: proc "c" (window: glfw.WindowHandle, _xpos: f64, _ypos: f64) {
 	xoffset *= sensitivity
 	yoffset *= sensitivity
 	yaw += xoffset
-	pitch += yoffset 
+	pitch -= yoffset 
 	if pitch > 89.0 {
 		pitch = 89.0
 	}
@@ -58,16 +58,16 @@ process_input :: proc(window: glfw.WindowHandle) {
 	}
 	cam_speed : f32 = 2.5 * dt
 	if glfw.GetKey(window, glfw.KEY_W) == glfw.PRESS {
-		cam_pos += cam_speed * cam_front
-	}
-	if glfw.GetKey(window, glfw.KEY_S) == glfw.PRESS {
 		cam_pos -= cam_speed * cam_front
 	}
+	if glfw.GetKey(window, glfw.KEY_S) == glfw.PRESS {
+		cam_pos += cam_speed * cam_front
+	}
 	if glfw.GetKey(window, glfw.KEY_A) == glfw.PRESS {
-		cam_pos -= cam_speed * mglsl.normalize(mglsl.cross(cam_front, cam_up))
+		cam_pos += cam_speed * mglsl.normalize(mglsl.cross(cam_front, cam_up))
 	}
 	if glfw.GetKey(window, glfw.KEY_D) == glfw.PRESS {
-		cam_pos += cam_speed * mglsl.normalize(mglsl.cross(cam_front, cam_up))
+		cam_pos -= cam_speed * mglsl.normalize(mglsl.cross(cam_front, cam_up))
 	}
 		
 }
@@ -88,6 +88,14 @@ fragment_shader_source: cstring =
 `#version 420 core
 in vec3 pixel_pos;
 out vec4 FragColor;
+// CONSTS
+vec3 pos_sphere = vec3(1.0, 0.0, 0.0);
+float r_sphere = 1.0;
+float sin_factor = 1.0;
+float s_dist = 0.0001; // sample dist
+float max_dist = 1000.0;
+float hit_dist = 0.001;
+vec4 sky_color = vec4(0.0, 1.0, 1.0, 1.0); // not hit
 
 float sdSphere(vec3 p, float r) {
 	return length(p) - r;
@@ -104,9 +112,40 @@ float sdRoundBox( vec3 p, vec3 b, float r )
   return length(max(q,0.0)) + min(max(q.x,max(q.y,q.z)),0.0) - r;
 }
 
-float sd_to_sphere(vec3 pos, vec3 pos_sphere, float r) {
-	//return sdSphere(pos_sphere - pos, r);
-	return sdRoundBox(pos_sphere - pos, vec3(1.0, 2.0, 1.0), 0.1);
+float sdBoxFrame( vec3 p, vec3 b, float e ) {
+       p = abs(p  )-b;
+  vec3 q = abs(p+e)-e;
+  return min(min(
+      length(max(vec3(p.x,q.y,q.z),0.0))+min(max(p.x,max(q.y,q.z)),0.0),
+      length(max(vec3(q.x,p.y,q.z),0.0))+min(max(q.x,max(p.y,q.z)),0.0)),
+      length(max(vec3(q.x,q.y,p.z),0.0))+min(max(q.x,max(q.y,p.z)),0.0));
+}
+
+float sdTorus( vec3 p, vec2 t )
+{
+  vec2 q = vec2(length(p.xz)-t.x,p.y);
+  return length(q)-t.y;
+}
+
+ float de ( vec3 p ) {
+    p = mod( p, 2.0f ) - 1.0f;
+    p = abs( p ) - 1.0f;
+    if ( p.x < p.z ) p.xz = p.zx;
+    if ( p.y < p.z ) p.yz = p.zy;
+    if ( p.x < p.y ) p.xy = p.yx;
+    float s = 1.0f;
+    for ( int i = 0; i < 10; i++ ) {
+      float r2 = 2.0f / clamp( dot( p, p ), 0.1f, 1.0f );
+      p = abs( p ) * r2 - vec3( 0.6f, 0.6f, 3.5f );
+      s *= r2;
+    }
+    return length( p ) / s;
+  }
+
+float sdwrapper(vec3 pos, vec3 pos_sdf, float r) {
+	//return sdSphere(pos_sdf - pos, r);
+	//return sdBoxFrame(pos_sdf - pos, vec3(1.0, 2.0, 1.0), 0.1);
+	return de(pos);
 }
 
 uniform vec3 norm_dir; // towards the screen from the cam_pos
@@ -117,16 +156,17 @@ uniform float aspect_ratio;
 uniform float fov;
 uniform vec3 cam_pos;
 
+vec4 color_normal(vec3 derivative, float hit) {
+	return hit * vec4(derivative, 1.0) + (1.0 - hit) * sky_color;
+}
+
+vec4 color_hori_grad(vec3 derivative, float hit) {
+	return hit * vec4(derivative.x, 1.0, 1.0, 1.0) + (1.0 - hit) * sky_color;
+}
+
 void main()
 {
 	// world
-	vec3 pos_sphere = vec3(1.0, 0.0, 0.0);
-	float r_sphere = 1.0;
-	float sin_factor = 1.0;
-	float s_dist = 0.0001; // sample dist
-	float max_dist = 1000.0;
-	float hit_dist = 0.001;
-	vec4 sky_color = vec4(0.0, 1.0, 1.0, 1.0); // not hit
 
 	// get vector from cam pos to world screen
 	vec3 screen_center = norm_dir * dist_pos_screen; // from cam_pos
@@ -135,16 +175,16 @@ void main()
 	vec3 pos = ray_dir + cam_pos;
 	vec3 unit_ray_dir = normalize(ray_dir);
 	float fact = 1.0;
-	for (int i = 0; i < 50 && fact < max_dist && fact >= hit_dist ; i++) {
-		fact = abs(sd_to_sphere(pos, pos_sphere, r_sphere));
+	for (int i = 0; i < 50 && fact < max_dist && fact >= hit_dist / 2; i++) {
+		fact = abs(sdwrapper(pos, pos_sphere, r_sphere));
 		pos += fact * unit_ray_dir;
 	}
-	float hit = abs(sd_to_sphere(pos, pos_sphere, r_sphere)) < hit_dist ? 1.0 : 0.0;
-	vec3 smple = vec3(sd_to_sphere(pos, pos_sphere, r_sphere));
-	vec3 other_sample = vec3(sd_to_sphere(pos + s_dist * norm_right, pos_sphere, r_sphere), sd_to_sphere(pos + s_dist * norm_up, pos_sphere, r_sphere), sd_to_sphere(pos + s_dist * norm_dir, pos_sphere, r_sphere));
+	float hit = abs(sdwrapper(pos, pos_sphere, r_sphere)) < hit_dist ? 1.0 : 0.0;
+	vec3 smple = vec3(sdwrapper(pos, pos_sphere, r_sphere));
+	vec3 other_sample = vec3(sdwrapper(pos + s_dist * norm_right, pos_sphere, r_sphere), sdwrapper(pos + s_dist * norm_up, pos_sphere, r_sphere), sdwrapper(pos + s_dist * norm_dir, pos_sphere, r_sphere));
 	vec3 derivative = (smple - other_sample)/s_dist.x;
 	//FragColor = vec4((sin(length(pos)*sin_factor) + 1.0)/2.0, 1.0, 1.0, 1.0);
-	FragColor = hit * vec4(derivative, 1.0) + (1.0 - hit) * sky_color;
+	FragColor = color_hori_grad(derivative, hit);
 }`
 
 cam_pos : mglsl.vec3 = {0.0, 0.0, -5.0}
@@ -298,7 +338,7 @@ main :: proc() {
 		norm_rev_cam_f := mglsl.normalize(cam_front) * -1.0
 		norm_cam_up := mglsl.normalize(cam_up)
 		norm_cam_right := mglsl.normalize(mglsl.cross(norm_rev_cam_f, cam_up))
-		//norm_cam_up = mglsl.normalize(mglsl.cross(cam_front, ))
+		norm_cam_up = mglsl.normalize(mglsl.cross(norm_cam_right, norm_rev_cam_f))
 		gl.Uniform3f(norm_dir_loc, norm_rev_cam_f.x, norm_rev_cam_f.y, norm_rev_cam_f.z)
 		gl.Uniform3f(norm_up_loc, norm_cam_up.x, norm_cam_up.y, norm_cam_up.z)
 		gl.Uniform3f(norm_right_loc, norm_cam_right.x, norm_cam_right.y, norm_cam_right.z)
