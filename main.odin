@@ -93,9 +93,9 @@ vec3 pos_sphere = vec3(1.0, 0.0, 0.0);
 float r_sphere = 1.0;
 float sin_factor = 1.0;
 float s_dist = 0.0001; // sample dist
-float max_dist = 1000.0;
+float max_dist = 100.0;
 float hit_dist = 0.001;
-vec4 sky_color = vec4(0.0, 1.0, 1.0, 1.0); // not hit
+vec4 sky_color = vec4(0.6, 0.6, 0.6, 1.0); // not hit
 
 float sdSphere(vec3 p, float r) {
 	return length(p) - r;
@@ -160,8 +160,17 @@ vec4 color_normal(vec3 derivative, float hit) {
 	return hit * vec4(derivative, 1.0) + (1.0 - hit) * sky_color;
 }
 
+// quadratic rationnal
+float inv_smoothstep( float x )
+{
+  return (x-sqrt(x*(1.0-x)))/(2.0*x-1.0);
+}
+
 vec4 color_hori_grad(vec3 derivative, float hit) {
-	return hit * vec4(derivative.x, 1.0, 1.0, 1.0) + (1.0 - hit) * sky_color;
+	//float val = inv_smoothstep(derivative.z);
+	float val = (derivative.y + derivative.x)/2.0;
+	//val = val > 0.9 ? 1.0 : val;
+	return hit * vec4(val, val, val, 1.0) + (1.0 - hit) * sky_color;
 }
 
 void main()
